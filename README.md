@@ -6,9 +6,9 @@
 
 | 角色 | 演示账号及密码 | 典型动作 |
 |---|---|---|
-| operator | operator / operator-hexin-demo | 开诊断扫测、填写响应、领退备件、安装 |
+| operator | operator / operator-hexin-demo | 开诊断扫测、填写响应、领退备件、安装、签线束补货单 |
 | admin | admin / admin-hexin-demo | 可完成上述动作，独立复测后签发随车 |
-| viewer | viewer / viewer-hexin-demo | 查看设备、夹具、扫测、故障建议、恢复票及随车清单 |
+| viewer | viewer / viewer-hexin-demo | 查看设备、夹具、扫测、故障建议、恢复票、补货订单及随车清单 |
 
 ## 一个赛前技术班
 
@@ -37,12 +37,23 @@
 - 线序错位需更换对应排数的线束。装配使旧扫测失效。复归签发逐图案比对两次实际掩码、稳定时间及电流容差，同时校验线束版次、复测版次，以及与诊断不同的表计和技术员。
 - 演示参考包由带已知故障类型的合成板卡读数构造。真实赛事组须用现场参考件复核模型指标，签发依据保留独立实测。
 
+## 赛前线束补货单
+
+备件员赛前在 `/supply/replenishment/sign` 提交带幂等键 `request_key` 的补货单，系统按线束规格（`2x7`、`1x7`）逐档算量并同单提交：
+
+- 候选板只取**没有在办复归票**（`allocated`/`fitted`）的板；每块板取其**最新有效诊断**——扫测线束版次与板当前版次一致、诊断的 `sample_revision` 与扫测一致（扫测被修订后旧诊断自动失效），读取分类器给出的 `mapping_shift` 概率。
+- 各板故障相互独立，需求件数服从 Poisson–Binomial 分布；从 0 件起累加概率，取满足 `P(X ≤ k) ≥ 0.9` 的最小 k 作为该规格的九成把握需求量。
+- 签单按规格扣减可领库存（`spare_harness.state='spare'`，领退料随票自然反映）和在途量（未结订单的未交量），`订购量 = max(0, 需求 − 可领 − 在途)`，缺多少订多少。签单经咨询锁串行化，后签的单会把先签未交的订单计入在途。
+- 同一 `request_key` 重试不新增订单：首次签单时的诊断、库存和在途量以快照入库，重试只按快照复算并返回原单。
+- 到货在 `/supply/replenishment/orders/{id}/receipt` 按序号登记，序号入 `spare` 库存并等额冲减原订单未交量；支持部分到货，交足后订单自动 `closed`，不再计入在途。
+- 查看订单用 `/supply/replenishment/orders`。viewer 只读，签单与到货登记需 operator 或 admin。
+
 | 目录 | 职责 |
 |---|---|
-| backend/domain | 设备、夹具、扫测、特征选择、备件及装车复归 |
-| backend/migrations | 设备状态、扫测、诊断和实物签收约束 |
+| backend/domain | 设备、夹具、扫测、特征选择、备件、补货订单及装车复归 |
+| backend/migrations | 设备状态、扫测、诊断、补货订单和实物签收约束 |
 | backend/core | HTTP 服务、授权、审计与任务队列 |
 
-设备阶段 check_due、repairing、awaiting_retest 和 ready 在 010_scoreboard_gear.sql、boards.py、sweep_rules.py、cards.py、road_release.py 使用。diagnosis 和 retest 在 020_pattern_sweeps.sql、signal_input.py、sweeps.py 和各业务校验中使用。reseat 与 swap 在 030_restore_cards.sql、card_input.py 和 cards.py 使用。
+设备阶段 check_due、repairing、awaiting_retest 和 ready 在 010_scoreboard_gear.sql、boards.py、sweep_rules.py、cards.py、road_release.py 使用。diagnosis 和 retest 在 020_pattern_sweeps.sql、signal_input.py、sweeps.py 和各业务校验中使用。reseat 与 swap 在 030_restore_cards.sql、card_input.py 和 cards.py 使用。线序错位概率、补货订单与到货冲减在 050_replenishment.sql、replenishment.py、replenishment_api.py 和 replenishment_input.py 使用。
 
 代码使用 MIT License。
